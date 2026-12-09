@@ -1,0 +1,108 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB}"
+      POSTGRES_USER: "${POSTGRES_USER}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+#    Ключевое слово, применяемое для проверки готовности контейнера
+#    test - массив инструкций, который Docker исполняет в контейнере
+#    CMD - команда применяется напрямую, без оболочки
+#    pg_isready - команда для проверки готовности сервера, принимает ли подключения
+#    -h 127.0.0.1 - адрес постгреса в контейнере
+#    -U mindleak - пользователь
+#    -d mindleak - имя БД
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "mindleak", "-d", "mindleak"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7.4
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  rustfs:
+    image: rustfs/rustfs:1.0.7
+    command: ["/data"]
+    environment:
+      RUSTFS_ACCESS_KEY: "${S3_ACCESS_KEY}"
+      RUSTFS_SECRET_KEY: "${S3_SECRET_KEY}"
+      RUSTFS_CONSOLE_ENABLE: "${S3_CONSOLE_ENABLE}"
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - rustfs_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    image: ghcr.io/pressly/goose:v3.30.2
+    environment:
+      GOOSE_DRIVER: postgres
+      GOOSE_DBSTRING: "${DATABASE_URL}"
+    volumes:
+      - ../MindLeak_Backend/db/migrations:/migrations:ro
+    command: [ "up" ]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  create-bucket:
+    image: rustfs/rc:v0.1.30
+    environment:
+      S3_ACCESS_KEY: "${S3_ACCESS_KEY}"
+      S3_SECRET_KEY: "${S3_SECRET_KEY}"
+      S3_BUCKET: "${S3_BUCKET}"
+    entrypoint: [ "/bin/sh", "-ec" ]
+    command:
+      - |
+        rc alias set local http://rustfs:9000 "$$S3_ACCESS_KEY" "$$S3_SECRET_KEY"
+        rc bucket create --ignore-existing "local/$$S3_BUCKET"
+    depends_on:
+      rustfs:
+        condition: service_healthy
+
+  backend:
+    build: "https://github.com/matsapkov/MindLeak.git#dev"
+    environment:
+      DATABASE_URL: "${DATABASE_URL}"
+      REDIS_ADDR: "${REDIS_ADDR}"
+      S3_ENDPOINT: "${S3_ENDPOINT}"
+      S3_BUCKET: "${S3_BUCKET}"
+      S3_ACCESS_KEY: "${S3_ACCESS_KEY}"
+      S3_SECRET_KEY: "${S3_SECRET_KEY}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      create-bucket:
+        condition: service_completed_successfully
+
+  frontend:
+    build: ../MindLeak_Frontend
+    environment:
+      MINDLEAK_API_URL: "http://backend:8090"
+    ports:
+      - "127.0.0.1:8080:3000"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
+  rustfs_data:
