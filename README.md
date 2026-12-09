@@ -16,8 +16,6 @@ docker compose up -d --build
 
 Compose поднимет PostgreSQL, Redis и RustFS, применит миграции, создаст бакет и запустит приложение. MindLeak откроется на http://localhost:8080.
 
-**На чистой базе запуск пока остановится на миграции `00002`:** отсутствует таблица `appeal_category`. [ML-015](https://trello.com/c/ZJLnCVeN)
-
 ## Статус, логи и остановка
 
 ```powershell
